@@ -10,6 +10,7 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   reporter: 'list',
   use: {
+    timezoneId: 'Asia/Tokyo',
     baseURL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',

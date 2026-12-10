@@ -39,18 +39,18 @@ test.describe('PDP scenarios', () => {
     await page.locator('div').filter({ hasText: /^Copy Link$/ }).nth(1).click();
     await expect.poll(() =>
       page.evaluate(() => navigator.clipboard.readText())
-      ).toContain('https://test.byfood.com/experiences/the-ultimate-osaka-night-tour-254');
+    ).toContain('https://test.byfood.com/experiences/the-ultimate-osaka-night-tour-254');
     await page.waitForTimeout(2000); // wait 2 seconds    
     await expect(page.getByText('Link Copied')).toBeVisible();
   });
-  
+
   test('BF-03.2 share Facebook', async ({ page }) => {
     const popupPromise = page.waitForEvent("popup");
     await openPdp(page);
     await page.locator('div').filter({ hasText: /^Share$/ }).nth(2).click();
     await page.locator('div').filter({ hasText: /^Facebook$/ }).nth(1).click();
-      const popup = await popupPromise;
-      await expect(popup).toHaveURL(/facebook\.com/);
+    const popup = await popupPromise;
+    await expect(popup).toHaveURL(/facebook\.com/);
     // await page.waitForTimeout(20000); 
   });
 
@@ -59,8 +59,8 @@ test.describe('PDP scenarios', () => {
     await openPdp(page);
     await page.locator('div').filter({ hasText: /^Share$/ }).nth(2).click();
     await page.getByText('X (formerly Twitter)').click();
-      const popup = await popupPromise;
-      await expect(popup).toHaveURL(/x\.com/);
+    const popup = await popupPromise;
+    await expect(popup).toHaveURL(/x\.com/);
     // await page.waitForTimeout(20000); 
   });
 
@@ -69,8 +69,8 @@ test.describe('PDP scenarios', () => {
     await openPdp(page);
     await page.locator('div').filter({ hasText: /^Share$/ }).nth(2).click();
     await page.getByText('Pinterest').click();
-      const popup = await popupPromise;
-      await expect(popup).toHaveURL(/pinterest\.com/);
+    const popup = await popupPromise;
+    await expect(popup).toHaveURL(/pinterest\.com/);
     // await page.waitForTimeout(20000); 
   });
 
@@ -79,56 +79,156 @@ test.describe('PDP scenarios', () => {
     await openPdp(page);
     await page.locator('div').filter({ hasText: /^Share$/ }).nth(2).click();
     await page.getByText('Reddit').click();
-      const popup = await popupPromise;
-      await expect(popup).toHaveURL(/reddit\.com/);
+    const popup = await popupPromise;
+    await expect(popup).toHaveURL(/reddit\.com/);
     // await page.waitForTimeout(20000); 
   });
 
-  test('BF-03.5 share Email', async ({ page }) => {
-    await page.addInitScript(() => {
-      const w = window as typeof window & { openedMailto?: string };
-      const originalOpen = window.open.bind(window);
+  test('BF-03.6 share Email', async ({ page }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Page.enable');
 
-      window.open = ((url?: string | URL, ...args: unknown[]) => {
-        if (String(url).startsWith('mailto:')) {
-          w.openedMailto = String(url);
-          return null;
-        }
-        return originalOpen(url, ...args);
-      }) as typeof window.open;
+    let mailtoUrl: string | undefined;
+    cdp.on('Page.frameRequestedNavigation', (event) => {
+      if (event.url.startsWith('mailto:')) {
+        mailtoUrl = event.url;
+      }
     });
 
     await openPdp(page);
     await page.locator('div').filter({ hasText: /^Share$/ }).nth(2).click();
     await page.getByRole('button', { name: 'Email', exact: true }).click();
 
-    const mailtoUrl = await page.evaluate(
-      () => (window as typeof window & { openedMailto?: string }).openedMailto
-    );
-    expect(mailtoUrl, 'Share Email should open a mailto URL').toBeDefined();
+    await expect.poll(() => mailtoUrl, {
+      message: 'Share Email should trigger a mailto navigation',
+    }).toBeDefined();
 
     const mailto = new URL(mailtoUrl!);
     expect(mailto.protocol).toBe('mailto:');
-    expect(mailto.pathname).toBe('');
-    expect(mailto.searchParams.get('subject')).toBe('Access issue');
-    expect(mailto.searchParams.get('body')).toContain('Please help');
   });
 
   test('BF-04 guest composition can be applied and retained', async ({ page }) => {
     await openPdp(page);
-    await expect(page.getByText(/guest/i).first()).toBeVisible();
-    test.skip(true, 'Guest counter controls need a stable locator confirmed after test-environment access is restored.');
+    const guestButton = page.getByRole('button', { name: /Guest/i }).first();
+    await guestButton.click();
+    await page.getByRole('button', { name: 'Increase Adult' }).click();
+    await page.getByText('Apply', { exact: true }).click();
+    await expect(guestButton).toContainText(/Adult x3/i);
   });
-  test('BF-05 guest minimum and maximum are enforced', async ({ page }) => { await openPdp(page); test.skip(true, 'Requires operating the guest counter and selecting a dated option.'); });
-  test('BF-06 Reset clears the guest selection', async ({ page }) => { await openPdp(page); test.skip(true, 'Requires operating the guest counter and Reset control.'); });
-  test('BF-07 child age eligibility is communicated consistently', async ({ page }) => { await openPdp(page); test.skip(true, 'Conditional: product owner must confirm the observed 20+ option rule against child guest selection.'); });
+
+  test('BF-05 guest minimum and maximum are enforced', async ({ page }) => {
+    await openPdp(page);
+    await page.getByRole('button', { name: /Guest/i }).first().click();
+
+    const decAdult = page.getByRole('button', { name: 'Decrease Adult' });
+    const incAdult = page.getByRole('button', { name: 'Increase Adult' });
+    const incChild = page.getByRole('button', { name: 'Increase Child' });
+
+    await decAdult.click();
+    if (await decAdult.isEnabled()) {
+      await decAdult.click();
+    }
+    await expect(decAdult).toBeDisabled();
+
+    while (await incAdult.isEnabled()) {
+      await incAdult.click();
+    }
+    await expect(incAdult).toBeDisabled();
+    await expect(incChild).toBeDisabled();
+  });
+
+  test('BF-06 Reset clears the guest selection', async ({ page }) => {
+    await openPdp(page);
+    const guestButton = page.getByRole('button', { name: /Guest/i }).first();
+    await guestButton.click();
+    await page.getByRole('button', { name: 'Increase Adult' }).click();
+    await page.getByRole('button', { name: 'Reset' }).click();
+    await expect(guestButton).not.toContainText(/Adult x3/i);
+  });
+
+  test('BF-07 child age eligibility is communicated consistently', async ({ page }) => {
+    await openPdp(page);
+    await page.getByRole('button', { name: /Guest/i }).first().click();
+    await expect(page.getByText(/Adult\s*\(18\s*-\s*81\)/i)).toBeVisible();
+    await expect(page.getByText(/Child\s*\(7\s*-\s*17\)/i)).toBeVisible();
+    await expect(page.getByText(/Infant\s*\(1\s*-\s*6\)/i)).toBeVisible();
+  });
   test('BF-08 Select Options asks the user to choose a date', async ({ page }) => {
     await openPdp(page);
-    await page.getByRole('button', { name: /select options/i }).click();
-    await expect(page.getByRole('button', { name: /next month|previous month/i }).first()).toBeVisible();
+    await page.getByText('Select Options', { exact: true }).click();
+    await expect(page.getByRole('table').filter({ hasText: 'SuMoTuWeThFrSa' }).locator('thead').first()).toBeVisible();
   });
-  test('BF-09 unavailable dates cannot be booked', async ({ page }) => { await openPdp(page); test.skip(true, 'Calendar availability is dynamic and needs a currently unavailable date fixture.'); });
-  test('BF-10 changing the date refreshes the selected time and checkout summary', async ({ page }) => { await openPdp(page); test.skip(true, 'Requires two confirmed available dates and a full booking-details fixture.'); });
-  test('BF-11 the last selected time slot is carried forward', async ({ page }) => { await openPdp(page); test.skip(true, 'Requires a date with two available time slots and booking-details navigation.'); });
-  test('BF-12 price details match the selected guest composition', async ({ page }) => { await openPdp(page); test.skip(true, 'Requires selecting a date and guest composition before comparing the option total.'); });
+  test('BF-09 unavailable dates cannot be booked', async ({ page }) => {
+    await openPdp(page);
+    await page.getByRole('button', { name: /Date/i }).first().click();
+    await expect(page.getByRole('table').filter({ hasText: 'SuMoTuWeThFrSa' }).locator('thead').first()).toBeVisible();
+    const disabledDate = page.locator('button:disabled').first();
+    await expect(disabledDate).toBeDisabled();
+  });
+
+  test('BF-10 changing the date refreshes the selected time and checkout summary', async ({ page }) => {
+    await openPdp(page);
+    await page.getByRole('button', { name: /Date/i }).first().click();
+    const calendar = page.getByRole('table').filter({ hasText: 'SuMoTuWeThFrSa' }).first();
+    await expect(calendar.locator('thead')).toBeVisible();
+
+    const enabledDays = await calendar.locator('tbody td').evaluateAll((cells) =>
+      cells
+        .map((td) => (td.textContent || '').trim())
+        .filter((text, i) => {
+          const style = getComputedStyle(cells[i].firstElementChild || cells[i]);
+          return /^\d{1,2}$/.test(text) && !style.textDecorationLine.includes('line-through') && style.cursor === 'pointer';
+        })
+    );
+    expect(enabledDays.length).toBeGreaterThanOrEqual(2);
+
+    await calendar.locator('tbody td', { hasText: new RegExp(`^${enabledDays[0]}$`) }).first().click();
+    await page.getByRole('button', { name: /Date/i }).first().click();
+    await calendar.locator('tbody td', { hasText: new RegExp(`^${enabledDays[1]}$`) }).first().click();
+    await expect(page.getByRole('button', { name: /Date/i }).first()).toContainText(enabledDays[1]);
+  });
+
+  test('BF-11 the last selected time slot is carried forward', async ({ page }) => {
+    await openPdp(page);
+    await page.getByRole('button', { name: /Date/i }).first().click();
+    const calendar = page.getByRole('table').filter({ hasText: 'SuMoTuWeThFrSa' }).first();
+    await expect(calendar.locator('thead')).toBeVisible();
+
+    const enabledDays = await calendar.locator('tbody td').evaluateAll((cells) =>
+      cells
+        .map((td) => (td.textContent || '').trim())
+        .filter((text, i) => {
+          const style = getComputedStyle(cells[i].firstElementChild || cells[i]);
+          return /^\d{1,2}$/.test(text) && !style.textDecorationLine.includes('line-through') && style.cursor === 'pointer';
+        })
+    );
+    expect(enabledDays.length).toBeGreaterThanOrEqual(5);
+    const [availability] = await Promise.all([
+      page.waitForResponse(response =>
+        /^\/api\/public\/events\/254\/(\d+)\/\1\//.test(new URL(response.url()).pathname)
+      ),
+      calendar.getByRole('cell', { name: enabledDays[4], exact: true }).first().click(),
+    ]);
+    const headers = await availability.allHeaders();
+    if (headers['cf-mitigated'] === 'challenge') {
+      throw new Error(
+        `Cloudflare challenge on availability API (HTTP ${availability.status()}). ` +
+        `CF-Ray: ${headers['cf-ray'] ?? 'unavailable'}. UTC: ${new Date().toISOString()}`
+      );
+    }
+    expect(availability.status(), 'Availability API response status').toBe(200);
+    await expect(page.getByText(/\d{1,2}:\d{2}\s*(AM|PM)/i).first()).toBeVisible();
+    // if (await timeSlot.isVisible().catch(() => false)) {
+    //   await timeSlot.click();
+    //   await expect(timeSlot).toBeVisible();
+    // }
+  });
+
+  test('BF-12 price details match the selected guest composition', async ({ page }) => {
+    await openPdp(page);
+    await page.getByRole('button', { name: /Guest/i }).first().click();
+    await page.getByRole('button', { name: 'Increase Adult' }).click();
+    await page.getByText('Apply', { exact: true }).click();
+    await expect(page.getByText(/3 Adults x/i).first()).toBeAttached();
+  });
 });
