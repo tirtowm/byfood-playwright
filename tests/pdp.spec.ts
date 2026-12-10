@@ -188,7 +188,7 @@ test.describe('PDP scenarios', () => {
     await expect(page.getByRole('button', { name: /Date/i }).first()).toContainText(enabledDays[1]);
   });
 
-  test('BF-11 the last selected time slot is carried forward', async ({ page }) => {
+  test('BF-11 the last selected time slot and Book Now', async ({ page }) => {
     await openPdp(page);
     await page.getByRole('button', { name: /Date/i }).first().click();
     const calendar = page.getByRole('table').filter({ hasText: 'SuMoTuWeThFrSa' }).first();
@@ -228,7 +228,25 @@ test.describe('PDP scenarios', () => {
     await openPdp(page);
     await page.getByRole('button', { name: /Guest/i }).first().click();
     await page.getByRole('button', { name: 'Increase Adult' }).click();
+    await page.getByRole('button', { name: 'Increase Child' }).click();
     await page.getByText('Apply', { exact: true }).click();
     await expect(page.getByText(/3 Adults x/i).first()).toBeAttached();
+    const calendar = page.getByRole('table').filter({ hasText: 'SuMoTuWeThFrSa' }).first();
+    await expect(calendar.locator('thead')).toBeVisible();
+
+    const enabledDays = await calendar.locator('tbody td').evaluateAll((cells) =>
+      cells
+        .map((td) => (td.textContent || '').trim())
+        .filter((text, i) => {
+          const style = getComputedStyle(cells[i].firstElementChild || cells[i]);
+          return /^\d{1,2}$/.test(text) && !style.textDecorationLine.includes('line-through') && style.cursor === 'pointer';
+        })
+    );
+    expect(enabledDays.length).toBeGreaterThanOrEqual(2);
+
+    await calendar.locator('tbody td', { hasText: new RegExp(`^${enabledDays[0]}$`) }).first().click();
+    await page.locator('span').filter({ hasText: 'Price Details' }).click();
+    await expect(page.locator('div').filter({ hasText: 'Price Details' }).first()).toBeVisible();
+    await expect(page.getByText('Total Price:')).toBeVisible();
   });
 });
