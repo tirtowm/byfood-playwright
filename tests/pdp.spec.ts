@@ -146,7 +146,7 @@ test.describe('PDP scenarios', () => {
     await checkSummary(page, updated);
   });
 
-  test('BF-12 the total matches three adult fares and one child fare', async ({ page }) => {
+  test('BF-12 (Skipped Cloudflare) the total matches three adult fares and one child fare', async ({ page }) => {
     await selectJapaneseYen(page);
     await guestButton(page).click();
     await page.getByRole('button', { name: 'Increase Adult' }).click();
@@ -172,7 +172,7 @@ test.describe('PDP scenarios', () => {
     await expect(totalLabel.locator('..').getByText(expected, { exact: true })).toBeVisible();
   });
 
-  test('BF-12 OLD the total matches three adult fares and one child fare', async ({ page }) => {
+  test('BF-12 the total matches three adult fares and one child fare', async ({ page }) => {
     await selectJapaneseYen(page);
     await guestButton(page).click();
     await page.getByRole('button', { name: 'Increase Adult' }).click();
@@ -182,7 +182,7 @@ test.describe('PDP scenarios', () => {
     const calendar = page.getByRole('table').filter({ hasText: 'SuMoTuWeThFrSa' }).first();
     const enabledDays = await getEnabledDays(calendar);
     expect(enabledDays.length).toBeGreaterThanOrEqual(2);
-    await calendar.locator('tbody td', { hasText: new RegExp(`^${enabledDays[0]}$`) }).first().click();
+    await calendar.locator('tbody td', { hasText: enabledDays[0]}).first().click();
     await page.locator('span').filter({ hasText: 'Price Details' }).click();
     await expect(page.locator('div').filter({ hasText: 'Price Details' }).first()).toBeVisible();
     await expect(page.getByText('Total Price:')).toBeVisible();
