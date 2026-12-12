@@ -1,288 +1,125 @@
-import { expect, Page, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { checkSummary, click, fillContact, openCheckout, openPdp, reachPayment, selectSchedule } from './booking-helpers';
 
-const pdpPath = process.env.PDP_PATH ?? '/experiences/the-ultimate-osaka-night-tour-254';
-const validVoucherCode = process.env.VALID_VOUCHER_CODE ?? 'VOUCHER-CODE-TEST';
-const invalidVoucherCode = process.env.INVALID_VOUCHER_CODE ?? 'QA-INVALID-BYFOOD';
-const documentedDiscountJpy = 500;
-const minimumSpendJpy = 2000;
+const validCode = process.env.VALID_VOUCHER_CODE ?? 'VOUCHER-CODE-TEST';
+const invalidCode = process.env.INVALID_VOUCHER_CODE ?? 'QA-INVALID-BYFOOD';
+const minimum = 2000;
+const discount = 500;
 
-async function openPdp(page: Page, path: string = pdpPath) {
-  const response = await page.goto(path);
-  const title = await page.title();
-  if (response?.status() === 403 || /just a moment/i.test(title)) {
-    test.skip(true, 'Test environment is presenting a Cloudflare verification page (HTTP 403).');
-  }
-  await expect(page).toHaveURL(new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+function priceRow(page: Page, label: 'Total' | 'Discount') {
+  return page.getByText(label + ' (JPY)', { exact: true }).filter({ visible: true }).locator('..');
 }
 
-async function selectDateAndTime(
-  page: Page,
-  options: { dayIndex?: number; time?: RegExp } = {},
-) {
-  const dayIndex = options.dayIndex ?? 0;
-  const time = options.time ?? /\d{1,2}:\d{2}\s*(AM|PM)/i;
-
-  await page.getByRole('button', { name: /Date/i }).first().click();
-  const calendar = page.getByRole('table').filter({ hasText: 'SuMoTuWeThFrSa' }).first();
-  await expect(calendar.locator('thead')).toBeVisible();
-
-  const enabledDays = await calendar.locator('tbody td').evaluateAll((cells) =>
-    cells
-      .map((td) => (td.textContent || '').trim())
-      .filter((text, i) => {
-        const style = getComputedStyle(cells[i].firstElementChild || cells[i]);
-        return /^\d{1,2}$/.test(text) && !style.textDecorationLine.includes('line-through') && style.cursor === 'pointer';
-      })
-  );
-  expect(enabledDays.length).toBeGreaterThan(dayIndex);
-
-  const [availability] = await Promise.all([
-    page.waitForResponse((response) =>
-      /^\/api\/public\/events\/254\/(\d+)\/\1\//.test(new URL(response.url()).pathname)
-    ),
-    calendar.getByRole('cell', { name: enabledDays[dayIndex], exact: true }).first().click(),
-  ]);
-
-  const headers = await availability.allHeaders();
-  if (headers['cf-mitigated'] === 'challenge') {
-    throw new Error(
-      `Cloudflare challenge on availability API (HTTP ${availability.status()}). ` +
-      `CF-Ray: ${headers['cf-ray'] ?? 'unavailable'}. UTC: ${new Date().toISOString()}`
-    );
-  }
-  expect(availability.status(), 'Availability API response status').toBe(200);
-
-  const timeSlot = page.getByText(time).first();
-  await expect(timeSlot).toBeVisible();
-  await timeSlot.click();
-
-  return enabledDays[dayIndex];
+async function yen(page: Page, label: 'Total' | 'Discount') {
+  const row = priceRow(page, label);
+  await expect(row).toContainText(/¥\s*[\d,]+/);
+  const value = (await row.innerText()).match(/([−-]?)\s*¥\s*([\d,]+)/)!;
+  return (value[1] ? -1 : 1) * Number(value[2].replace(/,/g, ''));
 }
 
-async function proceedToBookingDetails(
-  page: Page,
-  options: { dayIndex?: number; time?: RegExp } = {},
-) {
-  const selectedDay = await selectDateAndTime(page, options);
-  await page.getByRole('button', { name: /^Book Now$/i }).first().click();
-  await expect(page.getByText(/Booking Details/i).first()).toBeVisible();
-  return selectedDay;
+async function applyCode(page: Page, code: string) {
+  await page.getByPlaceholder('Promotional code').fill(code);
+  await click(page, 'Apply');
 }
 
-async function fillValidBookingDetails(page: Page) {
-  const fullNameInput = page.getByLabel(/Full name/i).or(page.getByPlaceholder(/Full name/i)).first();
-  await fullNameInput.fill('QA Tester');
-
-  const genderSelect = page.getByLabel(/Gender/i).first();
-  if (await genderSelect.isVisible()) {
-    await genderSelect.click();
-    await page.getByText(/Prefer not say/i).first().click();
-  }
-
-  const countrySelect = page.getByLabel(/Country/i).or(page.getByText(/Country/i)).first();
-  if (await countrySelect.isVisible()) {
-    await countrySelect.click();
-    await page.getByText(/United States/i).first().click();
-  }
-
-  const phoneInput = page.getByLabel(/Phone/i).or(page.getByPlaceholder(/Phone/i)).first();
-  await phoneInput.fill('2025550147');
-
-  await page.getByRole('radio', { name: /^No$/i }).first().check();
-}
-
-function parsePriceAmount(priceText: string): { currency: 'JPY' | 'OTHER'; amount: number } {
-  const isJpy = /¥|JPY/i.test(priceText);
-  const match = priceText.replace(/,/g, '').match(/(\d+(?:\.\d+)?)/);
-  const amount = match ? Number(match[1]) : Number.NaN;
-  return { currency: isJpy ? 'JPY' : 'OTHER', amount };
-}
-
-async function readCheckoutTotal(page: Page): Promise<{ raw: string; currency: 'JPY' | 'OTHER'; amount: number }> {
-  const totalRow = page.locator('div, p, span').filter({ hasText: /Total(?:\s+Price)?/i }).last();
-  await expect(totalRow).toBeVisible();
-  const containerText = (await totalRow.locator('..').innerText()).trim();
-  const priceMatch = containerText.match(/(?:US\$|\$|¥|JPY)\s?[\d,]+(?:\.\d{2})?/i);
-  const raw = priceMatch ? priceMatch[0] : containerText;
-  return { raw, ...parsePriceAmount(raw) };
-}
-
-function getVoucherInput(page: Page) {
-  return page
-    .getByLabel(/Promotional code|Promo code|Voucher|Coupon/i)
-    .or(page.getByPlaceholder(/Promotional code|Promo code|Voucher|Coupon/i))
-    .first();
-}
-
-function getApplyVoucherButton(page: Page) {
-  return page.getByRole('button', { name: /^Apply$/i }).first();
+async function expectDocumentedDiscount(page: Page, subtotal: number) {
+  await expect.poll(() => yen(page, 'Discount')).toBe(-discount);
+  await expect.poll(() => yen(page, 'Total')).toBe(subtotal - discount);
 }
 
 test.describe('Checkout, voucher, and payment scenarios', () => {
-  test('BF-26 valid voucher applies the documented ¥500 discount', async ({ page }) => {
-    await openPdp(page);
-    await proceedToBookingDetails(page, { dayIndex: 0 });
-
-    const initialTotal = await readCheckoutTotal(page);
-    expect(Number.isNaN(initialTotal.amount), `Initial total parsed from "${initialTotal.raw}"`).toBe(false);
-
-    const voucherInput = getVoucherInput(page);
-    await expect(voucherInput).toBeVisible();
-    await voucherInput.fill(validVoucherCode);
-    await getApplyVoucherButton(page).click();
-
-    await expect(page.getByText(/Discount/i).first()).toBeVisible();
-    const finalTotal = await readCheckoutTotal(page);
-    expect(Number.isNaN(finalTotal.amount), `Final total parsed from "${finalTotal.raw}"`).toBe(false);
-
-    if (initialTotal.currency === 'JPY') {
-      expect(
-        initialTotal.amount - finalTotal.amount,
-        `Documented discount for ${validVoucherCode} is ¥${documentedDiscountJpy} (initial: ${initialTotal.raw}, final: ${finalTotal.raw})`
-      ).toBe(documentedDiscountJpy);
-    } else {
-      expect(
-        finalTotal.amount,
-        `Final total (${finalTotal.raw}) should be less than initial total (${initialTotal.raw})`
-      ).toBeLessThan(initialTotal.amount);
-    }
+  test('BF-26 valid voucher applies the documented JPY 500 discount', async ({ page }) => {
+    await openCheckout(page, { jpy: true });
+    const before = await yen(page, 'Total');
+    expect(before).toBeGreaterThanOrEqual(minimum);
+    await applyCode(page, validCode);
+    await expectDocumentedDiscount(page, before);
   });
 
-  test('BF-27 invalid voucher is rejected and valid correction applies once', async ({ page }) => {
-    await openPdp(page);
-    const selectedDay = await proceedToBookingDetails(page, { dayIndex: 0 });
+  test('BF-27 invalid voucher can be corrected without losing the booking', async ({ page }) => {
+    const selected = await openCheckout(page, { jpy: true });
+    const before = await yen(page, 'Total');
+    expect(before).toBeGreaterThanOrEqual(minimum);
+    await applyCode(page, invalidCode);
+    await expect(page.getByText(/this coupon code is not available/i)).toBeVisible();
+    expect(await yen(page, 'Total')).toBe(before);
+    await expect(priceRow(page, 'Discount')).toHaveCount(0);
 
-    const initialTotal = await readCheckoutTotal(page);
-    const voucherInput = getVoucherInput(page);
-    await expect(voucherInput).toBeVisible();
-
-    await voucherInput.fill(invalidVoucherCode);
-    await getApplyVoucherButton(page).click();
-
-    await expect(page.getByText(/This coupon code is not available/i)).toBeVisible();
-    const afterInvalidTotal = await readCheckoutTotal(page);
-    expect(afterInvalidTotal.amount).toBe(initialTotal.amount);
-
-    await voucherInput.fill(validVoucherCode);
-    await getApplyVoucherButton(page).click();
-
-    const discountRows = page.getByText(/^Discount$/i);
-    await expect(discountRows).toHaveCount(1);
-    const afterValidTotal = await readCheckoutTotal(page);
-    expect(afterValidTotal.amount).toBeLessThan(initialTotal.amount);
-
-    // Product and selected schedule remain intact
-    await expect(page.getByText(/Ultimate Osaka Night/i).first()).toBeVisible();
-    await expect(page.getByText(new RegExp(selectedDay)).first()).toBeVisible();
+    await applyCode(page, validCode);
+    await expect(priceRow(page, 'Discount')).toHaveCount(1);
+    const after = await yen(page, 'Total');
+    expect(after).toBeLessThan(before);
+    await checkSummary(page, { ...selected, price: '¥' + after.toLocaleString('en-US') });
   });
 
-  test('BF-28 voucher minimum spend boundary is checked at ¥1,999 and ¥2,000', async ({ page }) => {
-    const belowMinPath = process.env.BELOW_MIN_PDP_PATH;
-    const exactMinPath = process.env.EXACT_MIN_PDP_PATH;
-
-    if (belowMinPath) {
-      await openPdp(page, belowMinPath);
-      await proceedToBookingDetails(page, { dayIndex: 0 });
-      const initialBelow = await readCheckoutTotal(page);
-      await getVoucherInput(page).fill(validVoucherCode);
-      await getApplyVoucherButton(page).click();
-      const afterBelow = await readCheckoutTotal(page);
-      expect(afterBelow.amount, 'Orders below ¥2,000 must not receive the voucher discount').toBe(initialBelow.amount);
-    }
-
-    await openPdp(page, exactMinPath ?? pdpPath);
-    await proceedToBookingDetails(page, { dayIndex: 0 });
-    const initialEligible = await readCheckoutTotal(page);
-
-    if (initialEligible.currency === 'JPY') {
-      expect(
-        initialEligible.amount,
-        `PDP 254 checkout total (${initialEligible.raw}) meets or exceeds minimum spend ¥${minimumSpendJpy}`
-      ).toBeGreaterThanOrEqual(minimumSpendJpy);
-    }
-
-    await getVoucherInput(page).fill(validVoucherCode);
-    await getApplyVoucherButton(page).click();
-
-    await expect(page.getByText(/Discount/i).first()).toBeVisible();
-    const afterEligible = await readCheckoutTotal(page);
-    expect(afterEligible.amount).toBeLessThan(initialEligible.amount);
-  });
-
-  test('BF-29 the same voucher cannot apply a duplicate discount', async ({ page }) => {
-    await openPdp(page);
-    await proceedToBookingDetails(page, { dayIndex: 0 });
-
-    const voucherInput = getVoucherInput(page);
-    await voucherInput.fill(validVoucherCode);
-    await getApplyVoucherButton(page).click();
-
-    const discountRows = page.getByText(/^Discount$/i);
-    await expect(discountRows).toHaveCount(1);
-    const totalAfterFirstApply = await readCheckoutTotal(page);
-
-    // After applying once, input is disabled and Apply button is replaced by a remove control
-    await expect(voucherInput).toBeDisabled();
-    await expect(page.getByRole('button', { name: /^Apply$/i })).toHaveCount(0);
-
-    const totalReverified = await readCheckoutTotal(page);
-    expect(totalReverified.amount).toBe(totalAfterFirstApply.amount);
-    await expect(discountRows).toHaveCount(1);
-  });
-
-  test('BF-30 Back preserves booking details and the payment summary', async ({ page }) => {
-    await openPdp(page);
-    const selectedDay = await proceedToBookingDetails(page, { dayIndex: 0 });
-
-    const voucherInput = getVoucherInput(page);
-    await voucherInput.fill(validVoucherCode);
-    await getApplyVoucherButton(page).click();
-    await expect(page.getByText(/Discount/i).first()).toBeVisible();
-
-    const totalBeforeContinue = await readCheckoutTotal(page);
-    await fillValidBookingDetails(page);
-
-    await page.getByRole('button', { name: /^Continue$/i }).click();
-    await expect(page.getByText(/Select your payment method/i)).toBeVisible();
-
-    await page.getByRole('button', { name: /^Back$/i }).click();
-    await expect(page.getByText(/Booking Details/i).first()).toBeVisible();
-    await expect(page.getByText(new RegExp(selectedDay)).first()).toBeVisible();
-    await expect(page.getByText(/2 Adults/i).first()).toBeVisible();
-
-    const totalAfterBack = await readCheckoutTotal(page);
-    expect(totalAfterBack.amount).toBe(totalBeforeContinue.amount);
-
-    await page.getByRole('button', { name: /^Continue$/i }).click();
-    await expect(page.getByText(/Select your payment method/i)).toBeVisible();
-    // Stop before clicking the final Book Now CTA
-  });
-
-  test('BF-31 pay-later and cancellation deadlines remain consistent through payment selection', async ({ page }) => {
-    await openPdp(page);
-    await selectDateAndTime(page, { dayIndex: 0 });
-
-    const payOnLocator = page.getByText(/Pay on\s+[A-Za-z]+\s+\d{1,2}/i).first();
-    const pdpPayOnText = (await payOnLocator.isVisible()) ? (await payOnLocator.innerText()).trim() : null;
-
-    const cancellationLocator = page.getByText(/Free cancellation|Cancel before|cancellation/i).first();
-    await expect(cancellationLocator).toBeVisible();
-
-    await page.getByRole('button', { name: /^Book Now$/i }).first().click();
-    await expect(page.getByText(/Booking Details/i).first()).toBeVisible();
-
-    if (pdpPayOnText) {
-      const dateFragment = pdpPayOnText.match(/Pay on\s+([A-Za-z]+\s+\d{1,2})/i)?.[1];
-      if (dateFragment) {
-        await expect(page.getByText(new RegExp(dateFragment, 'i')).first()).toBeVisible();
+  for (const [subtotal, path] of [
+    [1999, process.env.BELOW_MIN_PDP_PATH],
+    [2000, process.env.EXACT_MIN_PDP_PATH],
+  ] as const) {
+    test('BF-28 voucher eligibility at JPY ' + subtotal, async ({ page }) => {
+      test.skip(!path, 'Requires an official PDP 254 fixture priced at JPY ' + subtotal);
+      await openCheckout(page, { jpy: true, path });
+      expect(await yen(page, 'Total'), 'Verify the exact fixture subtotal').toBe(subtotal);
+      await applyCode(page, validCode);
+      if (subtotal === minimum) {
+        await expectDocumentedDiscount(page, subtotal);
+      } else {
+        await expect(page.getByText(/minimum (spend|purchase|order)|not eligible|coupon code is not available/i).first()).toBeVisible();
+        await expect(priceRow(page, 'Discount')).toHaveCount(0);
+        expect(await yen(page, 'Total')).toBe(subtotal);
       }
+    });
+  }
+
+  test('BF-29 the same code cannot apply a second discount', async ({ page }) => {
+    await openCheckout(page, { jpy: true });
+    await applyCode(page, validCode);
+    await expect(priceRow(page, 'Discount')).toHaveCount(1);
+    const afterFirst = await yen(page, 'Total');
+    const apply = page.getByText('Apply', { exact: true }).filter({ visible: true });
+    if (await apply.isVisible() && await apply.isEnabled()) {
+      await apply.click();
+      await expect(page.getByText(/already (used|applied)|cannot be applied again/i)).toBeVisible();
+    } else {
+      await expect(page.getByPlaceholder('Promotional code')).toBeDisabled();
     }
+    await expect(priceRow(page, 'Discount')).toHaveCount(1);
+    expect(await yen(page, 'Total')).toBe(afterFirst);
+  });
 
-    await fillValidBookingDetails(page);
-    await page.getByRole('button', { name: /^Continue$/i }).click();
-    await expect(page.getByText(/Select your payment method/i)).toBeVisible();
+  test('BF-30 Back preserves the schedule and total', async ({ page }) => {
+    const selected = await openCheckout(page);
+    await fillContact(page);
+    await reachPayment(page);
+    await checkSummary(page, selected);
+    await click(page, 'Back');
+    await expect(page.getByText('Contact information', { exact: true })).toBeVisible();
+    await checkSummary(page, selected);
+    await reachPayment(page);
+    await checkSummary(page, selected);
+  });
 
-    // Verify payment method options are displayed and stop before submitting the final booking
-    await expect(page.getByText(/Card|Credit|Apple Pay|Google Pay/i).first()).toBeVisible();
+  test('BF-31 pay-later terms and cancellation deadline through payment selection', async ({ page }) => {
+    await openPdp(page);
+    const selected = await selectSchedule(page, undefined, true);
+    const payLater = page.getByText(/Book Now and Pay on [A-Za-z]+ \d{1,2} \d{4}/i).filter({ visible: true }).first();
+    test.skip(!(await payLater.isVisible()), 'Selected schedule does not offer pay later.');
+    const payDate = (await payLater.innerText()).match(/Pay on ([A-Za-z]+ \d{1,2} \d{4})/i)![1];
+    const pdpPolicy = page.getByText(/Free cancellation\s*before.*Japan Standard Time/i).filter({ visible: true }).first();
+    const deadline = (await pdpPolicy.innerText()).match(/before\s+(\d{1,2}:\d{2}\s*[AP]M)\s+on\s+([A-Za-z]+)\s+(\d{1,2})/i);
+    expect(deadline, 'PDP cancellation deadline and time').toBeTruthy();
+
+    await selected.actions.getByText('Book Now', { exact: true }).click();
+    await expect(page).toHaveURL(/\/checkout\b/);
+    const policy = page.getByText(/cancel free of charge before/i).first();
+    const [, time, month, day] = deadline!;
+    const expected = new RegExp(time + '\\s+on\\s+' + month.slice(0, 3) + '[a-z]*\\s+' + day + '\\b.*Japan Standard Time', 'i');
+    await expect(policy).toHaveText(expected);
+    await fillContact(page);
+    await reachPayment(page);
+    await expect(policy).toHaveText(expected);
+    const paymentTiming = page.getByText(/pay on [A-Za-z]+ \d/i).filter({ visible: true }).first();
+    if (await paymentTiming.isVisible()) await expect(paymentTiming).toContainText(payDate);
+    await expect(page.getByText(/pay securely with your credit card|Apple Pay|Google Pay/i).first()).toBeVisible();
   });
 });

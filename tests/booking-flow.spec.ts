@@ -1,108 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const pdpPath = process.env.PDP_PATH ?? '/experiences/the-ultimate-osaka-night-tour-254';
-const tour = 'The Ultimate Osaka Night Tour';
-const option = 'Ultimate Osaka Night Experience';
-const slotPattern = /^\d{1,2}:\d{2}\s*(AM|PM)$/i;
-const datePattern = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), [A-Za-z]+ \d{1,2}, \d{4}$/;
+import {
+  checkSummary, chooseGender, click, field, fillContact, openCheckout, openPdp,
+  option, phone, reachPayment, selectSchedule, type Schedule,
+} from './booking-helpers';
 
-async function openPdp(page: Page) {
-  const response = await page.goto(pdpPath);
-  expect(response?.ok(), 'PDP must be accessible to the test runner').toBe(true);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(tour);
-}
-
-async function selectSchedule(page: Page, excludeDate?: string) {
-  await page.getByRole('button', { name: /^Date\b/i }).first().click();
-  const calendars = page.getByRole('table').filter({ hasText: 'SuMoTuWeThFrSa' });
-  await expect(calendars.first()).toBeVisible();
-  const candidates = await calendars.locator('tbody td').evaluateAll(cells =>
-    cells.flatMap((cell, index) => {
-      const style = getComputedStyle(cell.firstElementChild || cell);
-      return style.cursor === 'pointer' && !style.textDecorationLine.includes('line-through') ? [index] : [];
-    })
-  );
-  expect(candidates.length, 'Available dates in the displayed calendars').toBeGreaterThan(0);
-  for (const index of candidates) {
-    const day = calendars.locator('tbody td').nth(index);
-    const [availability] = await Promise.all([
-      page.waitForResponse(r => /\/api\/public\/events\/\d+\/\d+\/\d+\//.test(new URL(r.url()).pathname)),
-      day.click(),
-    ]);
-    const headers = await availability.allHeaders();
-    expect(availability.ok(), 'Availability HTTP ' + availability.status() + ', cf-mitigated=' +
-      (headers['cf-mitigated'] ?? 'none') + ', CF-Ray=' + (headers['cf-ray'] ?? 'unavailable')).toBe(true);
-    const date = page.getByText(datePattern).filter({ visible: true }).first();
-    const slot = page.getByText(slotPattern).filter({ visible: true }).first();
-    const noSlots = page.getByText(/no (available |starting )?(time slots|times)|no availability/i).filter({ visible: true }).first();
-    await expect(slot.or(noSlots).first()).toBeVisible();
-    if (await slot.isVisible() && (await date.innerText()) !== excludeDate) {
-      const selectedDate = await date.innerText();
-      const rawTime = (await slot.innerText()).trim();
-      await slot.click();
-      const cartAction = page.getByText('Add to Cart', { exact: true }).filter({ visible: true });
-      const actions = cartAction.locator('../..');
-      const total = page.getByText('Total', { exact: true }).filter({ visible: true }).first().locator('..');
-      const amount = (await total.innerText()).match(/(?:[A-Z]{0,3}[$¥€£]|JPY|USD)\s*[\d,.]+/);
-      expect(amount, 'Selected PDP total').toBeTruthy();
-      const [, hours, minutes, suffix] = rawTime.match(/^(\d+):(\d+)\s*(AM|PM)$/i)!;
-      return { date: selectedDate, time: (Number(hours) % 12 || 12) + ':' + minutes + ' ' + suffix.toUpperCase(), price: amount![0], actions };
-    }
-    await page.getByRole('button', { name: /^Date\b/i }).first().click();
-  }
-  throw new Error('No distinct bookable date in the displayed calendars.');
-}
-
-type Schedule = Awaited<ReturnType<typeof selectSchedule>>;
-
-async function checkSummary(page: Page, selection: Schedule, cart = false) {
-  const [, month, day, year] = selection.date.replace(',', '').replace(',', '').split(' ');
-  const date = cart ? month.slice(0, 3) + ' ' + day + ', ' + year : month + ' ' + day + ' ' + year;
-  for (const value of [tour, option, date, selection.time, cart ? 'Adult x2' : '2 Adults', selection.price]) {
-    await expect(page.getByText(value, { exact: false }).filter({ visible: true }).first()).toBeVisible();
-  }
-}
-
-async function openCheckout(page: Page) {
-  await openPdp(page);
-  const selected = await selectSchedule(page);
-  await selected.actions.getByText('Book Now', { exact: true }).click();
-  await expect(page).toHaveURL(/\/checkout\b/);
-  await expect(page.getByText('Contact information', { exact: true })).toBeVisible();
-  return selected;
-}
-
-const field = (page: Page, name: string) => page.getByText(name, { exact: true }).locator('../..').locator('input');
-const phone = (page: Page) => page.locator('input[type="tel"]');
 const notes = (page: Page) => page.getByPlaceholder(/special requests/i);
 const detail = (page: Page) => page.locator('textarea:visible:not([placeholder*="special requests"])');
-const click = (page: Page, label: string) => page.getByText(label, { exact: true }).filter({ visible: true }).click();
-
-async function chooseGender(page: Page) {
-  await page.getByPlaceholder('Select gender').click();
-  await click(page, 'Prefer not say');
-}
-
-async function fillContact(page: Page, options: { number?: string; gender?: boolean; dietary?: 'Yes' | 'No' } = {}) {
-  await field(page, 'Full name').fill('QA Tester');
-  const email = field(page, 'Email');
-  if (await email.isEditable()) await email.fill('qa.tester@example.com');
-  if (options.gender !== false) await chooseGender(page);
-  await click(page, 'Select country');
-  await page.getByText(/^United States\s*\+1$/).click();
-  await phone(page).fill(options.number ?? '2025550147');
-  await click(page, options.dietary ?? 'No');
-}
-
 async function expectBlocked(page: Page) {
   await click(page, 'Continue');
   await expect(page.getByText(/Almost done! Fill in the required details to continue/i)).toBeVisible();
   await expect(page.getByText('Select your payment method', { exact: true })).toBeHidden();
-}
-
-async function reachPayment(page: Page) {
-  await click(page, 'Continue');
-  await expect(page.getByText('Select your payment method', { exact: true })).toBeVisible();
 }
 
 const trash = (page: Page) => page.locator('img[src*="/trash.svg"]:visible');
@@ -257,4 +165,3 @@ test.describe('Booking flow and booking details scenarios', () => {
     await reachPayment(page);
   });
 });
-

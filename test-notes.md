@@ -1,25 +1,28 @@
-# Test notes — byFood QA automation
+# Test notes | The Ultimate Osaka Night Tour
 
-## Scenario organization
+Test Scenario: https://docs.google.com/spreadsheets/d/1VM-wdsJp4MoD-MqNEQ_r00-nq2aqW96m5TBVv9Wmxu4/edit?usp=sharing
 
-- `tests/pdp.spec.ts`: BF-01–BF-12, covering product content, photos/details, wishlist/share, guests, calendar, time slots, and pricing.
-- `tests/booking-flow.spec.ts`: BF-13–BF-25, covering direct booking, cart, contact validation, dietary choices, and notes.
-- `tests/checkout-validation.spec.ts`: BF-26–BF-31, covering vouchers, payment-step back navigation, and payment/cancellation information.
+## What the suite checks and why
 
-## Findings from the supplied execution sheet
+- **Tour selection (BF-01–12).** I prioritized product details, guest limits, unavailable dates, slot changes and mixed adult/child fares. A traveler could otherwise reach checkout with the wrong tour, time or price.
+- **Booking and contact details (BF-13–25).** I included direct booking and cart checkout, including edits and removal. I also included missing or invalid contact details, dietary requests and notes of 199, 200 and 201 characters to catch validation errors and lost input.
+- **Vouchers and payment selection (BF-26–31).** I included valid, invalid and repeated codes, the ¥2,000 minimum, Back navigation and pay-later terms. These checks target incorrect totals and unexpected changes before payment.
 
-- BF-26: the valid voucher produced a ¥1,000 discount on a ¥140,000 JPY subtotal, while the brief says ¥500. The cause is unconfirmed; treat this as a defect investigation and do not encode ¥1,000 as the expected result.
-- BF-20: the observed checkout email was read-only, so invalid editable-email validation was not exercised.
-- BF-28: no official fixture was available for the ¥1,999/¥2,000 minimum-spend boundary.
-- BF-07: confirm the apparent conflict between child guest selection and the option's “20+” eligibility rule with the product owner.
-- The supplied sheet records that the final booking CTA was not used. The suite must stop at the payment-method step.
+## Findings and execution status
 
-## Automation status and assumptions
+All Bug and Suggestions already noted at https://docs.google.com/spreadsheets/d/1Jgm_NI-0wzlMWjO3J0R0tx1_sTKmC-GybXp58l4aToI/edit?gid=0#gid=0
 
-The scenario IDs and intent are mapped into the requested three specs. BF-01–03 and BF-08 have executable PDP assertions. Other scenarios remain explicit skipped stubs until the environment is accessible and stable locator/fixture setup is confirmed. This avoids reporting unimplemented or blocked behavior as passing.
+**Voucher discrepancy.** On 8 December 2026, interactive checkout showed the same result for two dates. For two adults at ¥140,000, the supplied code deducted ¥1,000, leaving ¥139,000. The brief specifies ¥500, so BF-26 expects ¥139,500. The cause is unconfirmed.
 
-On 9 December 2026, headless Chromium received HTTP 403 and a Cloudflare verification interstitial at the test PDP. Specs detect this condition and skip with a clear reason. Booking scenarios need a reusable valid guest/contact fixture; the voucher boundary also needs an approved low-value booking fixture.
+**Access blocker.** On 11 December, BF-13 reached the PDP, then received HTTP 403 when requesting availability in both headed and headless Chromium. One response carried `cf-mitigated: challenge` and Ray ID `a680f6ff09639d15-SIN`. The revised helper skips a test on HTTP 403 or a detected Cloudflare challenge at either stage and records the stage, status, UTC time and available Ray ID. Type checking passed and Playwright discovered 37 tests. Live verification of the revised checks is pending.
 
-## Add next
+## Assumptions and next checks
 
-After access is restored, stabilize date/guest/option locators, build a valid booking-details fixture, automate BF-13 through the payment-method screen, and then implement field-level validation and voucher cases. Investigate BF-26's discount discrepancy with the expected voucher rules before deciding the assertion.
+For now, all scenario that impacted by cloudflare 403 issue are scripted manually from UI with help by AI and not tested yet, all this scenario are skipped when it is impacted by cloudflare 403 issue. 
+For Playwright tests we have to wait until cloudflare issue resolved.
+
+Next, I need to confirm the issue with byFood team, how actually the business flow and business rules works on this system. 
+Based on that I can create a better scenario without any assumptions. 
+
+
+
