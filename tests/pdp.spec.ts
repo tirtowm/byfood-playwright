@@ -1,14 +1,26 @@
-import { expect, test } from '@playwright/test';
+import { expect, Locator, Page, test } from '@playwright/test';
 
 const pdpPath = process.env.PDP_PATH ?? '/experiences/the-ultimate-osaka-night-tour-254';
 
-async function openPdp(page: import('@playwright/test').Page) {
+async function openPdp(page: Page) {
   const response = await page.goto(pdpPath);
   const title = await page.title();
   if (response?.status() === 403 || /just a moment/i.test(title)) {
     test.skip(true, 'Test environment is presenting a Cloudflare verification page (HTTP 403).');
   }
   await expect(page).toHaveURL(/\/experiences\/the-ultimate-osaka-night-tour-254/);
+}
+
+async function getEnabledDays(calendar: Locator): Promise<string[]> {
+  await expect(calendar.locator('thead')).toBeVisible();
+  return calendar.locator('tbody td').evaluateAll((cells) =>
+    cells
+      .map((td) => (td.textContent || '').trim())
+      .filter((text, i) => {
+        const style = getComputedStyle(cells[i].firstElementChild || cells[i]);
+        return /^\d{1,2}$/.test(text) && !style.textDecorationLine.includes('line-through') && style.cursor === 'pointer';
+      })
+  );
 }
 
 test.describe('PDP scenarios', () => {
@@ -170,16 +182,7 @@ test.describe('PDP scenarios', () => {
     await openPdp(page);
     await page.getByRole('button', { name: /Date/i }).first().click();
     const calendar = page.getByRole('table').filter({ hasText: 'SuMoTuWeThFrSa' }).first();
-    await expect(calendar.locator('thead')).toBeVisible();
-
-    const enabledDays = await calendar.locator('tbody td').evaluateAll((cells) =>
-      cells
-        .map((td) => (td.textContent || '').trim())
-        .filter((text, i) => {
-          const style = getComputedStyle(cells[i].firstElementChild || cells[i]);
-          return /^\d{1,2}$/.test(text) && !style.textDecorationLine.includes('line-through') && style.cursor === 'pointer';
-        })
-    );
+    const enabledDays = await getEnabledDays(calendar);
     expect(enabledDays.length).toBeGreaterThanOrEqual(2);
 
     await calendar.locator('tbody td', { hasText: new RegExp(`^${enabledDays[0]}$`) }).first().click();
@@ -192,16 +195,7 @@ test.describe('PDP scenarios', () => {
     await openPdp(page);
     await page.getByRole('button', { name: /Date/i }).first().click();
     const calendar = page.getByRole('table').filter({ hasText: 'SuMoTuWeThFrSa' }).first();
-    await expect(calendar.locator('thead')).toBeVisible();
-
-    const enabledDays = await calendar.locator('tbody td').evaluateAll((cells) =>
-      cells
-        .map((td) => (td.textContent || '').trim())
-        .filter((text, i) => {
-          const style = getComputedStyle(cells[i].firstElementChild || cells[i]);
-          return /^\d{1,2}$/.test(text) && !style.textDecorationLine.includes('line-through') && style.cursor === 'pointer';
-        })
-    );
+    const enabledDays = await getEnabledDays(calendar);
     expect(enabledDays.length).toBeGreaterThanOrEqual(5);
     const [availability] = await Promise.all([
       page.waitForResponse(response =>
@@ -232,16 +226,7 @@ test.describe('PDP scenarios', () => {
     await page.getByText('Apply', { exact: true }).click();
     await expect(page.getByText(/3 Adults x/i).first()).toBeAttached();
     const calendar = page.getByRole('table').filter({ hasText: 'SuMoTuWeThFrSa' }).first();
-    await expect(calendar.locator('thead')).toBeVisible();
-
-    const enabledDays = await calendar.locator('tbody td').evaluateAll((cells) =>
-      cells
-        .map((td) => (td.textContent || '').trim())
-        .filter((text, i) => {
-          const style = getComputedStyle(cells[i].firstElementChild || cells[i]);
-          return /^\d{1,2}$/.test(text) && !style.textDecorationLine.includes('line-through') && style.cursor === 'pointer';
-        })
-    );
+    const enabledDays = await getEnabledDays(calendar);
     expect(enabledDays.length).toBeGreaterThanOrEqual(2);
 
     await calendar.locator('tbody td', { hasText: new RegExp(`^${enabledDays[0]}$`) }).first().click();
