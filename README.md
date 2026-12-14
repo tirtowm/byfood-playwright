@@ -4,12 +4,34 @@ Playwright and TypeScript tests for **The Ultimate Osaka Night Tour** on the byF
 
 ## Install and run
 
+### Prerequisites (Node.js and npm)
+
+This project requires Node.js (LTS) and `npm`, which is bundled with Node.js. Check whether they are already installed in PowerShell:
+
+```powershell
+node -v
+npm -v
+```
+
+If either command is not recognized, install Node.js LTS using one of the options below:
+
+- **Windows (`winget` in PowerShell):**
+  ```powershell
+  winget install OpenJS.NodeJS.LTS
+  ```
+- **Installer (Windows, macOS, or Linux):** Download and run the **LTS** installer from [nodejs.org](https://nodejs.org/) (includes `npm`).
+
+After installation completes, open a new PowerShell window and run `node -v` and `npm -v` to confirm both commands are available.
+
+### Project setup and test execution
+
 From the project root in PowerShell, with Node.js and npm installed:
 
 ```powershell
 npm ci
 npx playwright install chromium
 npm test
+npx playwright test --ui 
 ```
 
 To inspect the suite or run one booking scenario in a visible browser:

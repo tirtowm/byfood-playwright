@@ -21,8 +21,8 @@ All Bug and Suggestions already noted at https://docs.google.com/spreadsheets/d/
 For now, all scenario that impacted by cloudflare 403 issue are scripted manually from UI with help by AI and not tested yet, all this scenario are skipped when it is impacted by cloudflare 403 issue. 
 For Playwright tests we have to wait until cloudflare issue resolved.
 
-Next, I need to confirm the issue with byFood team, how actually the business flow and business rules works on this system. 
-Based on that I can create a better scenario without any assumptions. 
+If i got more time, actually right now im very curious about my playwright project result, because of that maybe if i got a whitelisted IP, i can check my project and want to solve if any error with my code. 
+And for the second, I need to confirm the issue with byFood team, how actually the business flow and business rules works on this system. Based on that I can create a better scenario without any assumptions, and testing with bigger scope.
 
 
 
